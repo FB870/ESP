@@ -1,54 +1,8 @@
 
-bool IsSimulParametresDemarrage = false;
-
-bool IsRapidTime = false;
-unsigned long delaimicrosecondespour1demisecondeRapidTime = 150000;
-
-bool IsAvecWifi = true;
-
-//UTILISATION AVEC POINT d'ACCES MOBILE
-bool IsOnlyFBGPix8 = false;
-bool IsOnlyS23Puce = false;
-String ADRESSE_IP_EXTERNE_PA_MOBILE_PERSO = "***********";  //Adresse de l'ESP via Point d'Accès pour accéder à page 2 et suivantes et revenir page 1
-
-#define Modele "ESP"
-#define NumESP 114_DUALCORE
-#define NumVersion "_005"  //   12/12/2026
-
 // PARAMETRAGE DE LA BOX/ROUTEUR (********) AVEC BAUX STATIQUES POUR LES 2 ESP 111 et 113
 String IP_ESP_TO_CONNECT = "***********";
 String ADRESSE_IP_EXTERNE_ROUZEIX = **********" + NumESP;
 
-#define LFCR "\r\n"
-
-//#define PinLedStatutESP 0 //0 à remettre //clignote jaune si connectée
-#define PinLedStatutESP 0  // LED JAUNE  GPIO 4 pour ESP114 only // GPIO 0 pour ESP111
-#define PinEnableESPB 21
-#define PinIRQLedLinky 34    //input only
-#define PinIRQPompe 35       //input only
-#define PinCapteur1 36       //=VP input only
-#define PinLedCommandable 2  //sortie commandable à distance LED VERTE
-#define PinX0_DataInOut 12  //attention PIN 12 peut changer au boot ???
-#define PinX1_Alim113OPE 22
-#define PinX2_LedRouge 15     //LED ROUGE si pb PZEM 220OFF ou PB EAU = PinDataSMSE2
-#define Pin_PulseInfoVersESPB 4  //déclenchement Info sur ESP ESPB
-#define Pin_PulseInfoFromESPB 39 //VN  pour IRQ
-
-#define PinAlarmON 26
-#define PinAlarmOFF 27
-#define PinAutorisationSirene 14
-#define PinIRQAlarme 25
-
-
-#define PinRX1 32  //PZEM
-#define PinTX1 33
-
-#define PinRX2 16  //TIC LINKY
-#define PinTX2 17
-
-//---------------------------
-
-//sprintf -> https://gist.github.com/ArduinoBasics/6517378fc2ef9e851773837f301b1d55
 #include <WiFi.h>
 #include "FS.h"  // SI PB COMPILATION VERIFIER CARTE ESP32 DEV MODULE
 #include "SD.h"
@@ -67,13 +21,6 @@ String EMAIL_SUBJECT = "from" + EMAIL_TITLE;
 //<!DOCTYPE html>
 </html>
 )=====RAW=====";
-
-//=== COMMANDE A DISTANCE ===============================================================================
-int EtatLedCommandable;
-String strEtatLedCommandable, strColorCDE1, strfontweightCDE1;
-
-//======================================================================================
-//=== WIFI ========================================================
 WiFiClient clientwifi;
 //const char* SSID = "LES ANES DU ROUZEIX"; //inutile avec la routine ScanAndConnectSSID()
 const char *password = "xxxx";
@@ -101,11 +48,6 @@ String strDateTimeTodayConnexionWS;
 #define RECIPIENT_EMAIL "***********"   //DESTINATAIRE
 SMTPSession smtp;
 String strSendEmailReport;
-
-
-
-
-//======================================================================================
 //=== LE TEMPS + HEURE INTERNET ========================================================================
 const char *ntpServer = "pool.ntp.org";
 const long gmtOffset_sec = 3600 * 0;
@@ -122,98 +64,16 @@ struct structDateTime {
 };
 
 structDateTime structDateTimeGMT = { 1900, 1, 1, 0, 0, 0, 0 };
-structDateTime structDateTimeToday = { 1900, 1, 1, 0, 0, 0, 0 };
-structDateTime structDateTimeUnDuMoisPrec = { 1900, 1, 1, 0, 0, 0, 0 };
-structDateTime structDateTimeJourAcheve = { 1900, 1, 1, 0, 0, 0, 0 };
-structDateTime structDateTimeGraphJour = { 1900, 1, 1, 0, 0, 0, 0 };
-structDateTime structDateTimeGraphMois = { 1900, 1, 1, 0, 0, 0, 0 };
-structDateTime structDateTimeGraphAn = { 1900, 1, 1, 0, 0, 0, 0 };
+
 //
 int intGMT_yearOld = 0;
 int DayDernierDimancheMars, DayDernierDimancheOctobre;
-//---------------------
-unsigned long TimeMicrosEachLoop, LastTimeMicrosCompteurSecondes;
-int CompteurSecondesJour = 0;  //remis à 0 à 0h00,
-String strDateTimeToday;
-String strDateJourAcheve;
-bool IsSynchroTimeInternet = false;
-int DeltaGMTHeureEteHiver;
-int IndexH2, IndexH2Precedent;
-//-----------------------
-bool IsBesoinResynchro = false;
-bool isdemiseconde = true;
-int Compteur1minuteApresStart = 60;
-int Compteur30secondesApresStart = 30;
-bool is0h5h = false;
-
-
-//======================================================================================
-//============ INTERRUPTION POMPE ======================================================
-bool indicIRQPompe = false;
-unsigned long nowIRQPompe;
-unsigned long lastIRQPompe = 0;
-int LaMinutePompe = 0;
-int NbHeuresLastPompe = 0;
-int CptIRQPompe = -1;
-String strLocalTimeLastPompe;
-bool NewIRQPompeValidee = false;
 
 //======================================================================================
 //============ SD CARD =================================================================
-/* SD card attached to SPI bus as follows:
-** MOSI - pin 23 on ESP32
-** MISO - pin 19 on ESP32
-** CLK - pin 18 on ESP32
-** CS - pin 5
-** normalement +5V mais avec ESP32 fonctionne en 3V3 - vérifié FB OK le 22/10/2024
-*/
 bool isSDcardOK;
 String strSDcapacity;  //variable mise à jour par appel de la routine infoSDcapacity;
-
-
-
-//======================================================================================
-//============ FICHIERS =================================================================
-String strNomFichierToday, strNomFichierJourAcheve;
-int DeltaJoursGraph = 0;  //écart entre Today et JourDatasGraph
-int DeltaMoisGraph = 0;
-int DeltaAnGraph = 0;
-bool isOKStartDatasToday, isOKStartDatasMois, isOKStartDatasAn;
-String strGlobalCalcChemin_Repertoire;
-
-String strlignefichierlu[300];
-bool IsCompletJourAcheve = false;
-bool IsCompletMoisAcheve = false;
-bool IsCompletAnAcheve = false;
-
-
 //
-struct structPileEnvoi {
-  byte numInfo;
-  byte numpriority;  // 99 terminé    1 à 9 en attente de traitement
-  uint16_t numinsertion;
-  int timeoutcommande;
-  bool withACK;
-  bool withCR;
-  String reference;
-  }; 
-byte numInfoCommandeEnCours;
-int TimeOutCommandeEnCours; 
-bool iswithACKcommandeEnCours;
-bool iswithCRcommandeEnCours;
-byte rangPileCommandeEnCours;
-String strReferenceCommandEnCours;
-//
-byte numMaxPileEnvoi = 5; //0 à 5
-const byte taillePileEnvoi = 6; // numMaxPileEnvoi + 1;
-structPileEnvoi PileEnvoi[taillePileEnvoi]; 
-byte nbatraiterPileEnvoi = 0;
-uint16_t numerodinsertion = 0; //pour gérer l'ordre d'arrivée max 65535
-
-//µµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµµ
-
-
-
 //======================================================================================
 //=== GENERAL
 unsigned long CptLoop1 = 0;
@@ -224,111 +84,23 @@ String strClientWifiTextArea = "";
 String strcanvasheight;
 bool boolEtatClignotantLedRouge = false;
 
-////////////////////////////////////////////////////////////////////////////////////////////////////////////
-////////////////////////////////////////////////////////////////////////////////////////////////////////////
-//       ROUTINES D'INTERRUPTIONS
+///       ROUTINES D'INTERRUPTIONS
 void IRAM_ATTR fonction_IRQLedLinky() {
-  if (isokForNewIRQLedLinky) {
-    TimeStartIRQLedLinky = micros();  //on prend le time de la première impulsion, et non du dernier rebond
-  }
-  isIRQLedLinkyTraitementEnCours = true;
-  isokForNewIRQLedLinky = false;
 }
-
 void IRAM_ATTR fonction_IRQPompe() {
-  indicIRQPompe = true;
-  nowIRQPompe = micros();
 }
-
-
 void IRAM_ATTR fonction_IRQAlarm() {
-  if ((millis() - LastMillisAlarm) > 10) {
-    CompteurIRQAlarm++;
-    LastMillisAlarm = millis();
-  }
 }
-
-void IRQ_BitRecuFromESPB();
-
 void IRAM_ATTR fonction_IRQPulseInfoFromESPB() {
-  //Serial.print("$"); //
-  if ((millis() - LastMillisInfoFromESPB) > 100) {
-    if (IsInitSystem) {
-      if (IsESPBOperationnel) {
-        IRQ_BitRecuFromESPB();
-      }
-    }//end  if (IsInitSystem)
-    //-----------
-    LastMillisInfoFromESPB = millis();
-  }// end if ((millis() - LastMillisInfoFromESPB)
 }
-
-
-////////////////////////////////////////////////////////////////////////////////////////////////////////////
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-// SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP SETUP
-////////////////////////////////////////////////////////////////////////////////////////////////////////////
 void setup() {
-  //--------- E/S
-  pinMode(PinIRQLedLinky, INPUT);
-  pinMode(PinIRQPompe, INPUT);
-  pinMode(PinLedCommandable, OUTPUT);
-  pinMode(PinLedStatutESP, OUTPUT);
-  pinMode(PinCapteur1, INPUT);
-
-  //SMS
-  pinMode(PinEnableESPB,OUTPUT);
-  AlimentationESPB(0,0);
-
-  pinMode(PinX0_DataInOut, INPUT);
-  pinMode(PinX1_Alim113OPE, INPUT);
-
-  pinMode(PinX2_LedRouge, OUTPUT);  
-  ActiverLEDRouge(2);
-
-  pinMode(Pin_PulseInfoVersESPB,OUTPUT);
-  EtatPin_PulseInfoVersESPB = LOW;
-  digitalWrite(Pin_PulseInfoVersESPB, EtatPin_PulseInfoVersESPB);
-
-  // ALARME
-  pinMode(PinAlarmON, OUTPUT);
-  digitalWrite(PinAlarmON, HIGH);  // actif niveau bas
-  pinMode(PinAlarmOFF, OUTPUT);
-  digitalWrite(PinAlarmOFF, HIGH);  // actif niveau bas
-  AutorisationSirene = false;
-  pinMode(PinAutorisationSirene, OUTPUT);
-  digitalWrite(PinAutorisationSirene, !AutorisationSirene);  // actif niveau bas donc inactif niveau haut
-  pinMode(PinIRQAlarme, INPUT);
-
-  // COMMANDE A DISTANCE
-  EtatLedCommandable = LOW;
-  digitalWrite(PinLedCommandable, EtatLedCommandable);
-
-  // MONITEUR PC
+   // MONITEUR PC
   Serial.begin(115200);
   TempoMilli(1000);
   Serial.println("START");
 
   //-------------NEW entrée TIC Linky
   Serial2.begin(9600, SERIAL_7E1, PinRX2, PinTX2);  //  RX/TX 7-bit Even parity 1 stop bit pour le Linky
-
   //------------ SD CARD
   isSDcardOK = TestSDcard();
   if (isSDcardOK) {
@@ -361,31 +133,9 @@ void setup() {
   LaMinuteDeConnexionWS = structDateTimeToday.min;
   strDateTimeTodayConnexionWS = strDateTimeToday;
   CalcNewIndexH2();
-  Serial.print("strDateTimeToday = ");
-  Serial.println(strDateTimeToday);
-  Serial.print("INIT structDateTimeToday.min = ");
-  Serial.println(structDateTimeToday.min);
-  Serial.print("INIT structDateTimeToday.sec = ");
-  Serial.println(structDateTimeToday.sec);
-  Serial.println("=====================================");
   //END INITIALISATION DE L'HEURE
-
-
   //-------------EMAIL : permettra de suivre le déroulement sur le moniteur série
   smtp.callback(smtpCallback);  //
-
-
-  //******* FICHIERS START ********************************************************
-  structDateTimeGraphJour = structDateTimeToday;
-  structDateTimeGraphMois = structDateTimeToday;
-  structDateTimeGraphAn = structDateTimeToday;
-
-  //******* SMS ********************************************************
-  //initialisation de la pile d'envoi des SMS et autres commandes
-  for (int i = 0; i <= numMaxPileEnvoi; i++) {
-    PileEnvoi[i].numpriority = 99;  //priorité 99 = cde terminée donc rang libre
-  }//end for  
-
   //RESYNCHRONISATION
   GetTimeInternet();  //inclus MAJstrDateTimeToday()
   if (!IsSynchroTimeInternet) {
@@ -394,18 +144,12 @@ void setup() {
     ESP.restart();
   }
   MAJstrDateTimeToday();
-
-
   //AUTORISER LES INTERRUPTIONS
   attachInterrupt(PinIRQLedLinky, fonction_IRQLedLinky, RISING);
   attachInterrupt(PinIRQPompe, fonction_IRQPompe, FALLING);
   attachInterrupt(PinIRQAlarme, fonction_IRQAlarm, RISING);
   attachInterrupt(Pin_PulseInfoFromESPB, fonction_IRQPulseInfoFromESPB, CHANGE);
-
-
 }  //END SETUP
-////////////////////////////////////////////////////////////////////////////////////////////////////////////
-////////////////////////////////////////////////////////////////////////////////////////////////////////////
 void loop() {
   TimeMicrosEachLoop = micros();
   if (!IsInitSystem) {
@@ -418,12 +162,7 @@ void loop() {
         isOKStartDatasAn = false;
       }
       if (!isOKStartDatasAn) {  //init données mois
-        strIndexPZEMkWh_DebutAnNew = strIndexPZEMkWh;
-        strIndexPZEMkWh_DebutAn = strIndexPZEMkWh;
-        strIndexTicEAST_DebutAnNew = strIndexTicEAST;
-        strIndexTicEAST_DebutAn = strIndexTicEAST;
-        strIndexTicEAIT_DebutAnNew = strIndexTicEAIT;
-        strIndexTicEAIT_DebutAn = strIndexTicEAIT;
+
         IsCompletAnAcheve = false;
         StockageDebutAn();
       }
@@ -434,15 +173,7 @@ void loop() {
       IsInitSystem = true;
       GetTimeInternet();  //inclus MAJstrDateTimeToday()
     } else {              //on continue d'attendre les données
-      Serial.println("----------------------- ATTENTE PARAMETRE DEMARRAGE---------------------");
-      Serial.print("NumEASF = ");
-      Serial.println(NumEASF);  //TEST POUR UNE CONDITION INIT SUPPLEMENTAIRE
-      Serial.print("IsOKPZEM = ");
-      Serial.println(IsOKPZEM);
-      Serial.print("CptTic = ");
-      Serial.println(CptTic);
-      Serial.print("CptPulseLed = ");
-      Serial.println(CptPulseLed);
+
       GESTION_PZEM();
       GESTION_IRQ_LED_LINKY();
       GESTION_TICLINKY();
@@ -533,49 +264,7 @@ void GESTION_TIMING() {
       if (DelaiProcessAlarmSecondes > 0) { DelaiProcessAlarmSecondes--; }
       CompteurSecondesJour++;
       structDateTimeToday.sec++;
-      //Serial.print(">>>");Serial.println(strDateTimeToday + ":" + String2(structDateTimeToday.sec));
-      //!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-      //!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-      if (IsRapidTime) {
-        /*
-                if ((structDateTimeGMT.month == 11 ) and (structDateTimeGMT.mday == 3)) { 
-                        structDateTimeGMT.mday = 28;
-                        structDateTimeToday.min = 2;
-                }
-                
-                if ((structDateTimeGMT.month == 12 ) and (structDateTimeGMT.mday == 3)) { 
-                        structDateTimeGMT.mday = 29;
-                        structDateTimeToday.min = 58;
-                }
-                if ((structDateTimeGMT.month == 1 ) and (structDateTimeGMT.mday == 3)) { 
-                        structDateTimeGMT.mday = 28;
-                        structDateTimeToday.min = 2;
-                }            
-                if ((structDateTimeGMT.month == 2 ) and (structDateTimeGMT.mday == 2)) { 
-                        structDateTimeGMT.month = 12;
-                        structDateTimeGMT.mday = 28;
-                        structDateTimeToday.min = 58;
-                }  
-                */
-
-        if (structDateTimeToday.sec == 1) {
-          structDateTimeToday.sec = 59;
-          if (structDateTimeToday.min == 2) { structDateTimeToday.min = 28; }
-          if (structDateTimeToday.min == 32) { structDateTimeToday.min = 58; }
-          if (structDateTimeToday.hour == 2) { structDateTimeGMT.hour = 4; }   //pour calcul HP 6-22h
-          if (structDateTimeToday.hour == 7) { structDateTimeGMT.hour = 20; }  //pour calcul HP 6-22h
-        }
-      }
-      //--------------------------------------------------------------------------
       //ICI 1 SEULE FOIS PAR SECONDE
-      //Serial.println(">>>>>chrono mis à jour");
-      //Serial.print("strDateTimeToday = ");Serial.println(strDateTimeToday);
-      //Serial.print("structDateTimeToday.min = ");Serial.println(structDateTimeToday.min);
-      //Serial.print("structDateTimeToday.sec = ");Serial.println(structDateTimeToday.sec);
-      //Serial.print("IndexH2 = ");Serial.println(IndexH2);
-      //Serial.println("<<<<<<<");
-      //!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-      //!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
       if ((structDateTimeToday.sec == 30) or (IsBesoinResynchro)) {
         GetTimeInternet();  //SYNCHRO 1 FOIS PAR MINUTE à 30s
       }
@@ -597,146 +286,41 @@ void GESTION_TIMING() {
           //
         } else if ((structDateTimeToday.min == 0) or (structDateTimeToday.min == 30)) {
           // ICI CHAQUE 1/2 HEURE A CHAQUE MINUTE 0 ou 30
-          strMemoH2PZEMpuissanceSolaireMaxH2_W = strPZEMpuissanceSolaireMaxH2_W;
-          intPZEMpuissanceSolaireMaxH2_W = 0;
-          strPZEMpuissanceSolaireMaxH2_W = "";
-          strMemoH2PuissanceLinkyMaxH2_W = strPuissanceLinkyMaxH2_W;
-          intPuissanceLinkyMaxH2_W = 0;
-          strPuissanceLinkyMaxH2_W = "";
-          if (is0h5h) {
-            strMemoH2PuissanceLinkyMin05H2_W = strPuissanceLinkyMin05H2_W;
-            intPuissanceLinkyMin05H2_W = 9999;
-            strPuissanceLinkyMin05H2_W = "";
-          } else {
-            strMemoH2PuissanceLinkyMin05H2_W = "";
-            intPuissanceLinkyMin05H2_W = 9999;
-            strPuissanceLinkyMin05H2_W = "";
-          }  
-          strIndexPZEMkWh_DebutH2New = strIndexPZEMkWh;
-          strIndexPZEMkWh_FinH2 = strIndexPZEMkWh;
-          strIndexTicEAST_DebutH2New = strIndexTicEAST;
-          strIndexTicEAST_FinH2 = strIndexTicEAST;
-          strIndexTicEAIT_DebutH2New = strIndexTicEAIT;
-          strIndexTicEAIT_FinH2 = strIndexTicEAIT;
-
           CompteurPbPZEMdanslaDemiHeure = 0;  //raz
           //----------------------------------------------
           if (structDateTimeToday.min == 0) {
             if (structDateTimeToday.hour == 0) {  //0h00mn
               // 1 FOIS PAR JOUR à 0h00mn00s
-              //Serial.println("!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! 1 FOIS PAR JOUR à 0h00mn00s !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!");
-              CompteurSecondesJour = 0;
-              CompteurPbPZEMdansleJour = 0;  //raz
-              //
-              if (intPZEMpuissanceSolaireMaxToday_W > intPZEMpuissanceSolaireMaxMois_W) {
-                intPZEMpuissanceSolaireMaxMois_W = intPZEMpuissanceSolaireMaxToday_W;
-              }
-              strPZEMpuissanceSolaireMaxJourAcheve_W = strPZEMpuissanceSolaireMaxToday_W;
-              strHeurePZEMpuissanceSolaireMaxJourAcheve = strHeurePZEMpuissanceSolaireMaxToday;
-              strHeurePZEMpuissanceSolaireMaxToday = " ";
-              intPZEMpuissanceSolaireMaxToday_W = 0;
-              strPZEMpuissanceSolaireMaxToday_W = "0";
-              //Pmax
-              if (intPuissanceLinkyMaxToday_W > intPuissanceLinkyMaxMois_W) {
-                intPuissanceLinkyMaxMois_W = intPuissanceLinkyMaxToday_W;
-              }
-              strPuissanceLinkyMaxJourAcheve_W = strPuissanceLinkyMaxToday_W;
-              strHeurePuissanceLinkyMaxJourAcheve = strHeurePuissanceLinkyMaxToday;
-              strHeurePuissanceLinkyMaxToday = " ";
-              intPuissanceLinkyMaxToday_W = 0;
-              strPuissanceLinkyMaxToday_W = "0";
-              //Pmin
-              if (intPuissanceLinkyMin05Today_W < intPuissanceLinkyMin05Mois_W) {
-                intPuissanceLinkyMin05Mois_W = intPuissanceLinkyMin05Today_W;
-              }
-              strPuissanceLinkyMin05JourAcheve_W = strPuissanceLinkyMin05Today_W;
-              intPuissanceLinkyMin05Today_W = 9999;
-              strPuissanceLinkyMin05Today_W = "";
-              //
-              //MEMO  TODAY H0
-              strIndexPZEMkWh_DebutJourNew = strIndexPZEMkWh;
-              strIndexPZEMkWh_FinJour = strIndexPZEMkWh;
-              strIndexTicEAST_DebutJourNew = strIndexTicEAST;
-              strIndexTicEAST_FinJour = strIndexTicEAST;
-              strIndexTicEAIT_DebutJourNew = strIndexTicEAIT;
-              strIndexTicEAIT_FinJour = strIndexTicEAIT;
-              StockageDebutJour();
+             }
+               StockageDebutJour();
               //mise à jour de strSDcapacity
               if (isSDcardOK) { infoSDcapacity(); }
               //------------------------------------
               if (structDateTimeToday.mday == 1) {
                 //nouveau mois
-                strPZEMpuissanceSolaireMaxMoisAcheve_W = strPZEMpuissanceSolaireMaxMois_W;
-                intPZEMpuissanceSolaireMaxMois_W = 0;
-                strPuissanceLinkyMaxMoisAcheve_W = strPuissanceLinkyMaxMois_W;
-                intPuissanceLinkyMaxMois_W = 0;
-                strPuissanceLinkyMin05MoisAcheve_W = strPuissanceLinkyMin05Mois_W;
-                intPuissanceLinkyMin05Mois_W = 9999;
-                //nouvelles valeurs index
-                strIndexPZEMkWh_DebutMoisNew = strIndexPZEMkWh;
-                strIndexPZEMkWh_FinMois = strIndexPZEMkWh;
-                strIndexTicEAST_DebutMoisNew = strIndexTicEAST;
-                strIndexTicEAST_FinMois = strIndexTicEAST;
-                strIndexTicEAIT_DebutMoisNew = strIndexTicEAIT;
-                strIndexTicEAIT_FinMois = strIndexTicEAIT;
-                StockageDebutMois();
-                if (structDateTimeToday.month == 1) {
-                  //nouvel an
-                  strPZEMpuissanceSolaireMaxAnAcheve_W = strPZEMpuissanceSolaireMaxAn_W;
-                  intPZEMpuissanceSolaireMaxAn_W = 0;
-                  strPuissanceLinkyMaxAnAcheve_W = strPuissanceLinkyMaxAn_W;
-                  intPuissanceLinkyMaxAn_W = 0;
-                  strPuissanceLinkyMin05AnAcheve_W = strPuissanceLinkyMin05An_W;
-                  intPuissanceLinkyMin05An_W = 9999;
-                  //nouvelles valeurs index
-                  strIndexPZEMkWh_DebutAnNew = strIndexPZEMkWh;
-                  strIndexPZEMkWh_FinAn = strIndexPZEMkWh;
-                  strIndexTicEAST_DebutAnNew = strIndexTicEAST;
-                  strIndexTicEAST_FinAn = strIndexTicEAST;
-                  strIndexTicEAIT_DebutAnNew = strIndexTicEAIT;
-                  strIndexTicEAIT_FinAn = strIndexTicEAIT;
-                  StockageDebutAn();
-                }
-              }
-            } else if (structDateTimeToday.hour == 6) {  //6h00mn
-              MemoH6strIndexTicEAST = strIndexTicEAST;
-              AjoutStockageDebutJour("@6\r\n" + MemoH6strIndexTicEAST);
-            } else if (structDateTimeToday.hour == 22) {  //22h00mn
-              MemoH22strIndexTicEAST = strIndexTicEAST;
-              AjoutStockageDebutJour("@7\r\n" + MemoH22strIndexTicEAST);
-            }
-          }  //end  if (structDateTimeToday.min == 0)
+           }  //end  if (structDateTimeToday.min == 0)
         } else if ((structDateTimeToday.min == 31) or (structDateTimeToday.min == 1)) {
           // TOUTES LES 1/2 HEURES A CHAQUE MINUTE 1 ou 31 (le Linky a eu le temps de calculer)
-          StockageH2(IndexH2);  //indexH2  de 0 à 47 (23h30)
-          strIndexPZEMkWh_DebutH2 = strIndexPZEMkWh_DebutH2New;
-          strIndexTicEAST_DebutH2 = strIndexTicEAST_DebutH2New;
-          strIndexTicEAIT_DebutH2 = strIndexTicEAIT_DebutH2New;
+
           //
           if ((structDateTimeToday.hour == 0) and (structDateTimeToday.min == 1)) {
             // 1 FOIS PAR JOUR à 0h01mn00s
             StockageJourAcheve();
             StockageJourDansMois();
-            strIndexPZEMkWh_DebutJour = strIndexPZEMkWh_DebutJourNew;
-            strIndexTicEAST_DebutJour = strIndexTicEAST_DebutJourNew;
-            strIndexTicEAIT_DebutJour = strIndexTicEAIT_DebutJourNew;
+
             IsCompletJourAcheve = true;
             //
             if (structDateTimeToday.mday == 1) {
               // 1 FOIS LE 1er JOUR DU MOIS Stockage des données mensuelles mois Acheve
               StockageMoisAcheve();
               StockageMoisDansAn();
-              strIndexPZEMkWh_DebutMois = strIndexPZEMkWh_DebutMoisNew;
-              strIndexTicEAST_DebutMois = strIndexTicEAST_DebutMoisNew;
-              strIndexTicEAIT_DebutMois = strIndexTicEAIT_DebutMoisNew;
+
               IsCompletMoisAcheve = true;
               if (structDateTimeToday.month == 1) {
                 // 1 FOIS LE 1er JOUR DU 1er MOIS = NOUVELLE ANNEE
                 StockageAnAcheve();
                 StockageAnDansSiecle();
-                strIndexPZEMkWh_DebutAn = strIndexPZEMkWh_DebutAnNew;
-                strIndexTicEAST_DebutAn = strIndexTicEAST_DebutAnNew;
-                strIndexTicEAIT_DebutAn = strIndexTicEAIT_DebutAnNew;
+
                 IsCompletAnAcheve = true;
               }
             }
@@ -1279,10 +863,7 @@ void REPONSE_HTTP() {
     PushClientWifiTextArea("", true);
     AlimentationESPB(0,0);
   }
-  //----------------------------
- 
- 
-  //----------------------------
+
   else if (bufferWifi.indexOf("PAGE1") > -1) {  // 1ere demande du clientwifi HTTP request for web page WebServer envoie TOUTE la page Web qui contient le script Java avec AJAX call
     strcanvasheight = "600";                    //par défaut si pas de valeur spécifiée
     int px = bufferWifi.indexOf("ch=");         //ch=canvasheight par exemple PAGE1&ch=300
@@ -1291,24 +872,12 @@ void REPONSE_HTTP() {
       int intcanvasheight = strcanvasheight.toInt();
       if ((intcanvasheight < 200) or (intcanvasheight > 900)) { strcanvasheight = "250"; }  //valeur par défaut si valeur eronnée
     }
-    //Serial.println(px);
-    //Serial.println( bufferWifi.substring(px+3,px+6));
-    //Serial.println("REPONSE_HTML1() / PAGE1");
+
     REPONSE_HTML1();
     GetTimeInternet();         //à cause du temps de chargement de la page
     IsBesoinResynchro = true;  // pour synchro une deuxième fois après start
-    //----------------------------
-    //else if (bufferWifi.indexOf("PAGE2") > -1) {
-    //    clientwifi.println(strREPONSE_HTML2);
-    //}
-    //----------------------------
-  } else {  // 1ere demande du clientwifi HTTP request for web page WebServer envoie TOUTE la page Web qui contient le script Java avec AJAX call
-            //if (NumReponseHTML == 1) {
-            //    Serial.println("REPONSE_HTML1() / NumReponseHTML == 1");
-            //    REPONSE_HTML1();
-            //} else {
-            //    //clientwifi.println(strREPONSE_HTML0); // REPONSE SPECIFIQUE IPAD et ASUS
-            //}
+
+  } else {  
 
   }  //end if
 }  //END REPONSE_HTTP
@@ -1322,11 +891,7 @@ void REPONSE_HTML1() {
   clientwifi.println("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">");
   clientwifi.println("<title>ESP111 WEBSERVER ESP111 PAGE1</title>");
   clientwifi.println("<script src=\"https:/cdn.jsdelivr.net/npm/chart.js\"></script>");
-  clientwifi.println("<script>");
-  clientwifi.println("let txtdessinPV=\"data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAcFBQYFBAcGBQYIBwcIChELCgkJChUPEAwRGBUaGRgVGBcbHichGx0lHRcYIi4iJSgpKywrGiAvMy8qMicqKyr/2wBDAQcICAoJChQLCxQqHBgcKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKir/wAARCAA0AFYDASIAAhEBAxEB/8QAGwAAAwEBAAMAAAAAAAAAAAAAAAYHBAUBAwj/xAA4EAAABgECAwUEBwkAAAAAAAAAAQIDBAUGBxESFSETFzFBkyJRVGEUFjJCcZGSJCY0RFJVYnKB/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/APpEAAAFjM8zYxOKyamjfffXwttF4mFjvOuen7vu7H8hxLm7rLrWhCLOwaZhVTe5Eo+hrD79dsTUrraRfzIAoSNZZMSc3DkVC0SHPso8zGxWp9x04cfdP/gT5F5T2esDct6W0UKOXsun4GKmeaYmkulpF/MgChJ1llQpDcaXULafePZtB/eGvvQud9vq+9v+AVtVbekm3NJZ1M5l5UV0jcJBl0LcUmLm2LORWlLsoyXFIIzSe25AMGN6lc2viqrGEqG8ot08XmH8RXUC+pW7itu6iwYcfZcJK0oMupCv1cxNhVx5SDIydbJXT8AGsAAAAcjKrlugxedZPGRJYaMy39/kOuJJrfboVHrqI3eybkPEuQoz+4RgOVgumVZkmO88yJC3Jc9xThKMzIyLfoGF3RfE2mHHTZX7CTV9oxvg6h4nArI0SPMbJtltKUkR+4hnvNT8f5NKREmpU6psySRH5gJzgeCVOTZFZpkoM4cZZoQRH7hQO5PFTVxdiv5e0YVdKspo8fr5jlnLS29JdNexmKB3n4ufTmCPzAIOouldJQ4c9PqG1ofbURq6me5Dfhul2L5DicOxdbUp1xBcaiUfiOvlWeYzb4vPhonIWt1o0oTv5jhaWZ7UUmHprrSSltxlZ7bn5AOxY6KY3y2QcBtZSCQZt7qM+pDqaQ3K5uNuV0ncpEBw21EfuGjvPxfxOej5luEvGcirIWr0jlcolwrEtySnw4gFtAAADwtRIbUtXgktzEbrKiPqDqFZz7QlPV8bdppB+HEQoGf3DlLh0yQxxdqaDSjhLfxE3wnUSlx2hSzKhy1yVma3lpR0MwDn3XYmW37B4BR1JwvGcfxV2VFh9m8s+FB/Md09Z6DyhzP0GEfUvPIOWwIsWuiyiQ26SnCUg+pEYBpwvTXH5+Iw37KHxvuJ4jMx3+6rEi/kBxKzVrH6+ojRShTCNpskmRIPxGvvmoNv4Kb+gBvXpVifZL4YOx7HsfuE109xGnnZdc1lvG4yZcPsS89g9981B8FN2/0MTyszGFXarSLxuLJKveRsZcB77gKoWluJ77nALcK2dYPAxinRe4zG7ORDcJai/wAfMdfvloNz2hzP0GM9jqxjllWSIb8KYbb7ZoP2PeAoGNWqLrG4U9B79s0lSvx26gE+0QuXZFPOrXUqJmK6amDWRkfAZ9CAAqL8dmS32chtLiP6VFuQy8lrCLb6BH9MgAAHJKv+3x/TIHJKwvCBH9MgAAHJKv4CP6ZA5LWfAR/TIAAByWs+Aj+mQOSVnwEf0yAAAckq/gI/pkDklX8BH9MgAAe6PAiRDUcWO21xePAki3AAAD//2Q==\";");
-  clientwifi.println("let txtdessinCompteur=\"data:image/jpg;base64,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\";");
-  clientwifi.println("let txtdessinMaison=\"data:image/jpeg;base64,/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAcFBQYFBAcGBQYIBwcIChELCgkJChUPEAwRGBUaGRgVGBcbHichGx0lHRcYIi4iJSgpKywrGiAvMy8qMicqKyr/2wBDAQcICAoJChQLCxQqHBgcKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKioqKir/wAARCAA9AD8DASIAAhEBAxEB/8QAGwAAAgMBAQEAAAAAAAAAAAAABgcAAQMFBAj/xAA9EAABAwMBBQUCCQ0AAAAAAAABAgMFAAQGEQcSEyFRFBUiMUJicRYXN0FVYZOx0TIzNTZDRFJTVHWDlMH/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8A+kalSoTQUTpQdnGcJxzgRsSx3hP3p3bSyRz09pXRNTOc6GNpZjIljvDIL7w2lmjnp7augFZ4Pg5gVPTE6/3hkV94rm6Vz4evoR0AoKwjOlzlw9DZDbCOyKz/AD9qeQcH8aOoo2B1oPzjBkZOyzfRzxsJ2yO/Z3qORBHpV1SawwfOXZh52CyJnsGR2XJ9hXIPAftEdQaA4qVQNXQUTQdnOcpxtLMbEM9vn77w2lmjnp7auiRWef7QbfE2WrCx4d1OXngtbYrACSfUs/MBWGz/ABS1jHH5eSkWJfIrvxXdyhwL4WvoTp5AUG+DYMqBW7MTr/eGRX3iubpXPh6+hHQCjUDSoBpV0FEUH5zgzeTss30e8bCdsjv2d6jkQR6VdUmjGq0FAEYNnDkxcOwWSM9gyOyGj7CuQeH8xHUGjYK1oK2gYnYzrDF83INRE5aHesb4uBB1HpOvmk1jgO0JGQKehptTNrP2XhfbSsFDwHrQfnFB1JvZ1jGRSipGYjUv3akhBc3yCQPLyoRwiEsMd205BGxDJt7RFg0oN75I1JGp501qXMH8v2Rf25n7xQMaltc7T5Zyfko6CxO5k0R73BcdQ6Bz9xpk0ttmn635tzP6S/5QZnanMWclYMTmIXUeze3CbdLy3QdFGmYKXG138rFhqdO+GqY48qBW7SYq0nNpuIRsm2XrR4O77e8QFcvqonjNmWJw0ii+jopLVy2ClLnEUSARofM1xMy+WLC/833UyKCidKWkTcsW23zIlXDzbQMcyAXFBOvMUyyNaFJ7ZpjGSyypKVsVOXakhCnEuFOoHl5UHf72j/662+1FAOzFxC8szRba0rQZHUKSdQeVe74l8L+j3f8AYV+NEONYfC4lbvMwdr2dL6t9zVRJUfeaAR2vKSj4LqWoJSJdskk6AUe97R4/frb7UV48jxWIyywRZzlt2hltYcQN4ghXXWhv4l8L+j3ft1fjQc/K7q3udsOGG3fbdA4uu4sK05fVTM1oRhdl2LQEuzJxtipF0xrw1qcKt3X30XUH/9k=\";");
-  clientwifi.println("let canvasheight = " + strcanvasheight + ";");
+  clientwifi.println("<script>");  clientwifi.println("let canvasheight = " + strcanvasheight + ";");
   //
   clientwifi.println(strREPONSE_HTML1);
   //
@@ -1369,218 +934,14 @@ void GetValeur1(WiFiClient cl) {  //********************************************
   } else {
     strEtatESP113 = "";
   }
-  //--- PZEM-------------------
-  String strAffichEtatPZEM, strAffichInfoPZEM1, strAffichInfoPZEM2, strAffichColorPZEM;
-  String strAffichPuissanceSolaireInstant, strAffichPuissanceSolaireMoyenne;
-  String strAffichPuissanceActiveLed = " ";
-  String strAffichPuissanceInjection = " ";
-  String strAffichPuissanceConsoLinky = " ";
-  String strAffichPuissanceConsoHome = " ";
-  String strAffichPuissanceAutoConso = " ";
-  String strAffichPuissanceApparenteConsoLinky = " ";
-  String strcouleurfils = "0";
-  int intPuissanceSolaireMoyenne;
-  int intPuissanceInjection;
-  int intPuissanceConsoHome;
-  int intPuissanceConsoLinky;
-  ////////////////////////////////////////SI SEUL PZEM OK//////////////////////////////////////////////
-  if (IsOKPZEM) {
-    strAffichEtatPZEM = "";  // ou "PZEM OK" ?
-    strAffichInfoPZEM1 = strPZEMpower_W + " w |" + strIndexPZEMkWh + " kWh | " + strPZEMvoltage + " v";
-    ;  // ComptagePZEM  W  CumulkWh
-    //strAffichInfoPZEM2 = strPZEMcosphi + "cosphi|" + strPZEMfrequency + "Hz|";    // cosphiHz
-    strAffichColorPZEM = "white";
-    strAffichPuissanceSolaireInstant = strPZEMpower_W + " w";
-    if (MemonbSommePuissanceSolaire > 0) {
-      intPuissanceSolaireMoyenne = MemoSommePuissanceSolaire / MemonbSommePuissanceSolaire;
-      strAffichPuissanceSolaireMoyenne = String(intPuissanceSolaireMoyenne) + " w";
-    }
-  } else {
-    strAffichEtatPZEM = "220v absent";
-    strAffichInfoPZEM1 = "220v absent | " + String(CompteurAbsenceVoltagePZEM);
-    strAffichColorPZEM = "red";
-    strAffichPuissanceSolaireInstant = " ";
-    strAffichPuissanceSolaireMoyenne = " ";
-  }  //end if (IsOKPZEM)
-
-  ////////////////////////////////////////SI SEUL LINKY OK//////////////////////////////////////////////
-  if (isokFirstPulseLed) {
-    //puissance solaire moyenne entre 2 pulses LED
-    strAffichPuissanceActiveLed = String(PuissanceActiveLed) + " w";
-    if (IsInjection) {
-      intPuissanceInjection = PuissanceActiveLed;
-      intPuissanceConsoLinky = 0;
-      strAffichPuissanceInjection = strAffichPuissanceActiveLed;
-      strcouleurfils = "1";
-    } else {  //ConsoLinky
-      intPuissanceInjection = 0;
-      intPuissanceConsoLinky = PuissanceActiveLed;
-      strAffichPuissanceConsoLinky = strAffichPuissanceActiveLed;
-      strAffichPuissanceApparenteConsoLinky = SupprZeroGauche(strPappCONSO5) + " va";
-    }  // end if IsInjection
-    ////////////////////////////////////////SI PZEM ET LINKY OK//////////////////////////////////////////////
-    if (IsOKPZEM) {
-      if (IsInjection) {
-        strAffichPuissanceAutoConso = String(intPuissanceSolaireMoyenne - intPuissanceInjection) + " w";  //solaire - injection
-      } else {                                                                                            //consoLinky
-        if (intPuissanceSolaireMoyenne >= 1) {
-          strcouleurfils = "2";
-          strAffichPuissanceAutoConso = strAffichPuissanceSolaireMoyenne;  //tout le solaire est consommé en local
-        } else {
-          strcouleurfils = "3";
-          //strAffichPuissanceAutoConso = " ";
-        }
-        intPuissanceConsoHome = intPuissanceSolaireMoyenne + intPuissanceConsoLinky;  //solaire+linky
-        strAffichPuissanceConsoHome = String(intPuissanceConsoHome) + " w";
-      }
-    }  //end if (IsOKPZEM)
-  }    //end  if (isokFirstPulseLed)
-  //-------------------------------------------------------------------------------------------------------------------
-  String strAffichCptIRQPompe, strAffichLocalTimeEtDureePompe;
-  if (CptIRQPompe == -1) {
-    strAffichCptIRQPompe = "#";
-  } else {
-    strAffichLocalTimeEtDureePompe = strLocalTimeLastPompe + " (" + String(NbHeuresLastPompe) + " h)";
-    strAffichCptIRQPompe = String(CptIRQPompe);
-  }
-  //-------------------------------------------------------------------------------------------------------------------
-  if (!IsInitSystem) {
-    strPeriodeTempoRaccourci = "INITIALISATION EN COURS";
-    strColorTempo = "red";
-  } else {
-    strPeriodeTempoRaccourci = " ";
-    strColorTempo = "white";
-  }
-  //-------------------------------------------------------------------------------------------------------------------
-
   //-------------------------------------------------------------------------------------------------------------------
   String strRetour;
   //éléments de Style
   strRetour += strColorTempo + "$";       // 0 color periode tempo
-  strRetour += "normal$";                 //1
-  strRetour += strcouleurfils + "$";      // 2 info coloriage fils
-  strRetour += strColorCDE1 + "$";        // 3 couleur pour etat cde led
-  strRetour += strfontweightCDE1 + "$";   // 4 gras / normal    pour etat cde led
-  strRetour += strAffichColorPZEM + "$";  //backcolor pour alerte 220v absent
-  strRetour += strColorNiveau1 + "$";
-  //------------------
-  strRetour += "£";  // SEPARATEUR
-  //éléments InnerHTML
-  strRetour += strPeriodeTempoRaccourci + "$";                                                                                     // 0 periode tempo
-  strRetour += strAffichPuissanceSolaireMoyenne + "$";                                                                             // 1 P solaire MOYENNEE ?
-  strRetour += strPZEMpuissanceSolaireMaxToday_W + " w @" + strHeurePZEMpuissanceSolaireMaxToday + "$";                            // 2 P solaire max
-  strRetour += strAffichPuissanceInjection + "$";                                                                                  // 3 P injection
-  strRetour += strAffichPuissanceAutoConso + "$";                                                                                  // 4 P autoconso
-  strRetour += strAffichPuissanceConsoLinky + "$";                                                                                 // 5 P Conso Linky
-  strRetour += strAffichPuissanceConsoHome + "$";                                                                                  // 6 P Conso Home
-  strRetour += strAffichPuissanceApparenteConsoLinky + "$";                                                                        // 7 P Conso Linky Papp en va
-  strRetour += strPuissanceLinkyMaxToday_W + " w @" + strHeurePuissanceLinkyMaxToday + "$";                                        // 8 P Conso Linky max
-  strRetour += strAffichEtatPZEM + "$";                                                                                            // 9 à côté du Panneau solaire
-  strRetour += strEtatESP113 + "$"; //pid10                                                                                        // 10  état 113                    // 10
-  strRetour += strIndexTicCCASN + " w / $";                                                                                        // 11 ccasn change toutes les 1/2 heures
-  strRetour += strIndexTicCCAIN + " w$";                                                                                           // 12 ccain change toutes les 1/2 heures
-  strRetour += String(CptPulseLed) + "/" + String(CptTic) + "/" + String(CptRqAjax) + "$";                                         //+ "/" + String(CompteurSecondesJour) // 13 compteurs LED/TIC/AJAX/secondes
-  strRetour += strAffNiveau1 + "$";                                                                                                // 14 niveau1
-  strRetour += strEtatSirene + "$";                                                                                                // 15 sirene autorisée ou pas
-  strRetour += strDateTimeTodayMesureCapteur1 + "$";                                                                               // 16 heure derniere mesure niveau1
-  strRetour += strAffichCptIRQPompe + "$";                                                                                         // 17 nb déclenchements pompes
-  strRetour += strAffichLocalTimeEtDureePompe + "$";                                                                               // 18 heure déclenchement pompe
-  strRetour += strStatutIntrusion(intStatutIntrusion) + "$";                                                                       // 19 ETAT ALARME DECLENCHEE = 22aussi
-  strRetour += String(CompteurPbPZEMdanslaDemiHeure) + "$";                                                                        // 20 pbH2
-  strRetour += String(CompteurPbPZEMdansleJour) + "$";                                                                             // 21 pbJ
-  strRetour += strStatutIntrusion(intStatutIntrusion) + "$";                                                                       // 22 statut déclenchement = 19aussi
-  strRetour += strSSID + "$";                                                                                                      // 23 BOX
-  strRetour += strRSSI + "$";                                                                                                      // 24 rssi
-  strRetour += strDateTimeTodayConnexionWS + " (" + String(NbJoursConnexionWS) + "j " + String(NbHeuresConnexionWS) + "h)" + "$";  // 25 heure connexion box & durée
-  strRetour += strDateTimeToday + ":" + String2(structDateTimeToday.sec) + "$";                                                    // 26 Today avec secondes
-  strRetour += strSDcapacity + "$";                                                                                                // 27 SDcard
-  strRetour += strAffichversion + "$";                                                                                             // 28 version
-  strRetour += strClientIP + " " + strClientName + "$";                                                                            // 29 IP client et type d'appel
-  strRetour += IP_ESP_TO_CONNECT + "$";                                                                                            // 30 IP serveur
-  strRetour += strIndexTicEAST + "$";                                                                                              // 31 EAST
-  strRetour += strIndexTicEAIT + "$";                                                                                              // 32 EAIT
-  strRetour += strAffichInfoPZEM1 + "$";                                                                                           //  33 string1 PZEM
-  strRetour += strPhaseProcessAlarm(PhaseProcessAlarm) + "$";                                                                      //  34 infos sur etat alarme
-  strRetour += strEtatLedCommandable + "$";                                                                                        //  35 etat cde ON/OFF
-  strRetour += "~" + strAffichPuissanceSolaireInstant + "$";                                                                       // 36 en haut à droite
-  strRetour += strClientWifiTextArea + "$";                                                                                        // 37 textarea
-  strRetour += strAffichEtatSMS + "$";                                                                                             // 38  AffichEtatSMS
-  //
+
   cl.println(strRetour);
 
 }  //end GetValeur1(WiFiClient cl)
-
-/*
-void CALCULS_AFFICH() { //TODAY : on affiche les valeurs depuis 0h
-    //Serial.println("@@@ CALCULS_AFFICH():");
-    //Serial.print("isOKStartDatasToday=");Serial.println(isOKStartDatasToday);
-    //Serial.print("IsOKPZEM=");Serial.println(IsOKPZEM);
-    if (isOKStartDatasToday and IsOKPZEM) {
-        //on connait les valeurs 0h de début du jour
-        floatProductionSolaireToday = floatPZEMIndexkWh - TabstrDatasDebutToday[0].toFloat();
-    } else {
-        //on ne connait pas les valeurs 0h de début du jour => calculs impossibles
-        floatProductionSolaireToday = -1;
-    }
-    strProductionSolaireToday = String(floatProductionSolaireToday);
-    //Serial.print("floatPZEMIndexkWh=");Serial.println(floatPZEMIndexkWh);
-    //Serial.print("TabstrDatasDebutToday[0].toFloat()=");Serial.println(TabstrDatasDebutToday[0].toFloat());
-    //Serial.print("floatProductionSolaireToday=");Serial.println(floatProductionSolaireToday);
-
-}//END CALCULS_AFFICH()
-
-*/
-void GESTION_IRQ_POMPE() {
-
-}
-
-// DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS DIVERS
-String String2(int x) {
-  if (x < 10) {
-    return "0" + String(x);
-  } else {
-    return String(x);
-  }
-}
-
-String String4(int x) {
-  if (x < 10) {
-    return "000" + String(x);
-  } else if (x < 100) {
-    return "00" + String(x);
-  } else if (x < 1000) {
-    return "0" + String(x);
-  } else {
-    return String(x);
-  }
-}
-
-String String5(int x) {
-  if (x < 10) {
-    return "0000" + String(x);
-  } else if (x < 100) {
-    return "000" + String(x);
-  } else if (x < 1000) {
-    return "00" + String(x);
-  } else if (x < 10000) {
-    return "0" + String(x);
-  } else {
-    return String(x);
-  }
-}
-
-String SupprZeroGauche(String st) {
-  while ((st.startsWith("0")) and (st.length() > 1)) st = st.substring(1, st.length());
-  return st;
-}  //end SupprZeroGauche
-
-char *ToCharArray(String str) {
-  int ArrayLength = str.length() + 1;  //The +1 is for the 0x00h Terminator
-  char charTab[ArrayLength];
-  str.toCharArray(charTab, ArrayLength);
-  return charTab;
-}
-
 
 bool TempoEcoulee(unsigned long timenow, unsigned long timelast, unsigned long duree) {
   unsigned long timeantirebond = timelast + duree;
@@ -1599,13 +960,6 @@ void TempoMilli(int ms) {
 }
 
 
-String strbool(bool b) {
-  if (b) {
-    return "true";
-  } else {
-    return "false";
-  }
-}
 
 void PushClientWifiTextArea(String strtopush, bool withdate) {  //0 pas de date 1 date sans CR  2 date avec CR
   String strprov = "";
