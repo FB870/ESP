@@ -463,9 +463,9 @@ void CONNECT_WIFI() {
     } else if (NomSSID.endsWith("EXT2")) {  //on ne tente la connection que sur les WPA2
       Serial.println(" ne convient pas, à revoir");
     } else {  //WPA2 on tente la connexion
-      if (NomSSID == "Livebox-C572") {
-        Serial.println("Essai connexion Livebox-C572");
-        password = "EC1DF2C4A732D9E5A327AAC6C4";
+      if (NomSSID == "***************") {
+        Serial.println("E*********");
+        password = "************************";
       }
       Serial.print(" Connecting to ...");
       int cptmemessid = 0;
