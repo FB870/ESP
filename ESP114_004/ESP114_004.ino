@@ -1,14 +1,42 @@
 #define Modele "ESP"
 #define NumESP 113
-#define NumVersion "_037_HAdualcore"  //    30/12/2026
+#define NumVersion "_036_HAdualcore"  //    30/12/2026
 
+// Wi-Fi et le serveur Web  (Core 0), là où server.begin() a été lancé.
+// autres traitements (capteurs, écrans, relais, calculs) sur le Core 1 = dans la loop()
+/*
+1. Répartition idéale des rôles : verifierConnexionWifi_Core0() et tout le serveur HTTP tournent 
+dans tacheReseauCore0() sur le Core 0. Votre loop() sur le Core 1 est totalement vide 
+et prête pour vos autres traitements.
+2. Sécurité anti-crash (xMutex) : La création de la réponse dans fabriquestrenvoi() 
+et la mise à jour dans /val verrouillent brièvement les variables (String) le temps de la copie, 
+puis relâchent le verrou avant d'envoyer les données sur le réseau.
+3. Correction d'un piège sur return : Dans tacheReseauCore0(), j'ai remplacé le return; 
+de votre ancien code par un else pour ne jamais quitter la boucle infinie for (;;) 
+de la tâche (quitter une tâche FreeRTOS sans la supprimer fait redémarrer l'ESP32).
+4. En-tête HTTP propre dans reponsehtml1() : J'ai ajouté Content-Type: text/plain; charset=utf-8 
+et Connection: close avant la ligne vide pour que tous les navigateurs et Home Assistant 
+affichent correctement les sauts de ligne et clôturent la connexion instantanément.
 
+• Cohérence totale du Core 0 : WiFi.begin(), server.begin(), server.available() et client.stop() sont tous exécutés par le même cœur (Core 0).
+• Pile mémoire élargie (16384) : Évite tout risque de saturation mémoire lors de la manipulation des chaînes de caractères HTTP.
+• vTaskDelay au lieu de delay : Dans l'attente de connexion au démarrage de tacheReseauCore0, vTaskDelay(pdMS_TO_TICKS(500)) laisse le système FreeRTOS du Core 0 
+travailler normalement pendant que la puce Wi-Fi négocie avec votre box.
+
+TRES IMPORTANT
+Le principe d'or du Mutex sur ESP32 :
+Verrouillez -> Copiez dans des variables locales -> Déverrouillez immédiatement -> Utilisez les copies.
+Ne faites jamais d'affichage écran ou d'attente à l'intérieur du xMutex, 
+sinon vous ralentiriez le Wi-Fi sur le Core 0.
+• Zéro crash mémoire : Copier les String (lastmvt01, etc.) sous protection xMutex empêche le Core 0 de modifier une chaîne de caractères pendant que le Core 1 est en train de la lire (ce qui provoquerait un crash Guru Meditation Error).
+• Aucune latence : Le verrou n'est maintenu que le temps de copier 4 variables, soit moins de 0,05 milliseconde.
+*/
 //%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 // HOME ASSISTANT EN DUALCORE
 #include <WiFi.h>
-const char* ssid = "**";
-const char* password = "**";
-const String expectedToken = "**";
+const char* ssid = "*";
+const char* password = "*";
+const String expectedToken = "*";
 WiFiServer server(80);
 WiFiClient client;
 SemaphoreHandle_t xMutex;
@@ -67,6 +95,7 @@ bool isarefairecase101;
 String strMemoCEREG;
 int DureeMaxPhase = 10; //en secondes
 int PhaseSiDureeMaxAtteinte = 40;
+String StrRecSerial1 = "";
 char charData;
 String strRecA7670 ,strRecA7670old ;
 bool boolpourcontinuerenvoisms;
@@ -83,12 +112,12 @@ bool IsESPBOperationnel = false;
 byte byteEtatAlimentationESPB = 0;
 int PhaseAlimESPB = 0;
 int TimeOutPhaseAlimESPB = 0;
-volatile unsigned long LastMillisInfoFromESPB; //'volatile' car utilisé dans une IRQ cf règle d'or
-volatile int intPhaseRecInfo = 0; //'volatile' car utilisé dans une IRQ cf règle d'or
-volatile byte numBitaRecevoir; //'volatile' car utilisé dans une IRQ cf règle d'or
+unsigned long LastMillisInfoFromESPB;
+int intPhaseRecInfo = 0;
+byte numBitaRecevoir;
 //
 const byte numMaxBitaRecevoir = 5;//0 1 2 3 4 5 soit 6 bits Data
-volatile byte  BitRecuDeESPB[numMaxBitaRecevoir+1] = {0,0,0,0,0,0}; //'volatile' car utilisé dans une IRQ cf règle d'or
+byte  BitRecuDeESPB[numMaxBitaRecevoir+1] = {0,0,0,0,0,0};
 const int numMaxBitaTransmettre = 6; //0 à 5 le bit n°0 est le START tjrs à 1
 byte byteBitVersESPB[numMaxBitaTransmettre+1] = {0,0,0,0,0,0}; //START + 4 data
 //
@@ -132,28 +161,15 @@ bool IsInitSystem = false;
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //       ROUTINES D'INTERRUPTIONS
-//Règle d'or sur ESP32 : Toute variable globale partagée 
-//entre une fonction d'interruption (IRAM_ATTR) et le reste du programme 
-//(ou partagée entre le Core 0 et le Core 1 sans mutex) 
-//doit obligatoirement être déclarée volatile.
+void IRQ_BitRecuFromESPB();
 
 void IRAM_ATTR fonction_IRQPulseInfoFromESPB() {
+  Serial.print("$"); //
   if ((millis() - LastMillisInfoFromESPB) > 100) {
     if (IsInitSystem) {
-      switch (intPhaseRecInfo) {
-        case 0 : //rien en cours on reçoit le pulse bit start
-          intPhaseRecInfo = 1;
-          numBitaRecevoir = 0;
-          break;
-        case 1 : //reception en cours
-          if (numBitaRecevoir <= numMaxBitaRecevoir) {
-            BitRecuDeESPB[numBitaRecevoir] = digitalRead(PinX0_DataInOut);
-            numBitaRecevoir ++;
-          } else {
-            intPhaseRecInfo = 2; // info reçue et non encore lue (bit STOP)
-          }
-          break;
-      }//end switch
+      ////if (IsESPBOperationnel) {
+        IRQ_BitRecuFromESPB();
+      ////}
     }//end  if (IsInitSystem)
     //-----------
     LastMillisInfoFromESPB = millis();
@@ -191,7 +207,7 @@ void setup() {
   Serial.println("START");
 
   //MODULE A7670
-  Serial2.begin(9600, SERIAL_8N1, PinRX2, PinTX2);  //
+  Serial1.begin(9600, SERIAL_8N1, PinRX2, PinTX2);  //
 
   //******* SMS ********************************************************
   //initialisation de la pile d'envoi des SMS et autres commandes
@@ -335,10 +351,10 @@ void EnvoiA7670 (String strCde, bool withCR) {
   strRecA7670 = "";
   if (withCR) {
     Serial.print(">>>" + strCde);
-    Serial2.print(strCde);Serial2.println("\r");
+    Serial1.print(strCde);Serial1.println("\r");
   } else {
     Serial.println(">>>" + strCde);
-    Serial2.println(strCde);
+    Serial1.println(strCde);
   }
 }  //end EnvoiA7670()
 
@@ -448,7 +464,107 @@ void StartEnvoiCommandeVersESPB(byte num , bool boolackattendu) {
 
 
 void GESTION_COMMANDE_VERS_ESPB() { //1 FOIS PAR SECONDE
- } //END GESTION_COMMANDE_VERS_ESPB();
+  String str;
+  if (isCommandeEnCours > 0) {
+    TimeOutCommandeEnCours --;
+    if (TimeOutCommandeEnCours <= 0) {
+        str = "TIME OUT Commande n° " + strReferenceCommandEnCours;
+        PushClientWifiTextArea(str, false);  
+        FinCommandeEnCours();
+    } else {
+      //il y a une commande en cours
+      switch (PhaseEnvoiInfoVersESPB) {
+        //----------GESTION DEMARRAGE EVENTUEL DE ESPB-------------------------
+        case 10 : //activation ESPB
+          //Serial.println("PhaseEnvoiInfoVersESPB = 10 / alimentation ESPB");
+          AlimentationESPB(1 , TimeOutCommandeEnCours + 10); //activation temporisée + 10 secondes
+          TimeOutPhaseEnvoiInfoVersESPB = 5; //pour attendre ESPB opérationnel
+          PhaseEnvoiInfoVersESPB = 20;
+          //Serial.println("PhaseEnvoiInfoVersESPB = 20 / attente ESPB opérationnel");
+          break;
+        case 20 : //attente ESPB opérationnel
+          TimeOutPhaseEnvoiInfoVersESPB --;
+          if (digitalRead(PinX1_Alim113OPE) == HIGH) {
+            IsESPBOperationnel = true;
+            PhaseEnvoiInfoVersESPB = 30;
+            //Serial.println("PhaseEnvoiInfoVersESPB = 30 / envoi info vers ESPB");
+          } else {
+            if (TimeOutPhaseEnvoiInfoVersESPB == 0) { PhaseEnvoiInfoVersESPB = 21;};
+          }
+          break;
+        case 21 : //ECHEC :  ESPB non opérationnel
+          PushClientWifiTextArea("ESP NON OPERATIONNEL, ANNULATION COMMANDE", false); 
+          FinCommandeEnCours();
+          break;
+        //------------ESPB EST OPERATIONNEL---------------------  
+        case 30 : // ESPB est opérationnel -> on déclenche le pulse d'envoi d'info
+          StartEmissionBitVersESPB(); //envoi de la commande
+          TimeOutPhaseEnvoiInfoVersESPB = 10; //pour l'envoi des bits d'info vers ESPB
+          PhaseEnvoiInfoVersESPB = 40;
+          //Serial.println("PhaseEnvoiInfoVersESPB = 40 // envoi message vers ESPB en cours");
+          break;
+        case 40 : // attendre la fin de l'envoi
+          if (isTouslesBitsEmis) { 
+            // ENVOI TERMINE SOIT OON ATTEND ACK ET/OU CR ou rien
+            if (iswithACKcommandeEnCours) {
+              TimeOutPhaseEnvoiInfoVersESPB = 10; //pour attendre l'ACK eventuel
+              PhaseEnvoiInfoVersESPB = 50;
+              //Serial.println("PhaseEnvoiInfoVersESPB = 50 / attente ACK de ESPB / Activation Time Out 10 secondes");
+            } else if (iswithCRcommandeEnCours) {
+              PhaseEnvoiInfoVersESPB = 60; //pour attendre CR fin commande, le time out est géré globalement au début de la procédure
+            } else {
+              //rien a attendre !
+              PhaseEnvoiInfoVersESPB = 0; //on considère commande terminée
+            }
+          }
+          TimeOutPhaseEnvoiInfoVersESPB --;
+          if (TimeOutPhaseEnvoiInfoVersESPB == 0) { PhaseEnvoiInfoVersESPB = 41;};
+          break;
+        case 41 : // echec envoi 
+          //Serial.println("PhaseEnvoiInfoVersESPB = 41");
+          PushClientWifiTextArea("ECHEC envoi commande vers ESPB", false); 
+          FinCommandeEnCours();
+          break;
+        case 50 : // attente ACK de ESPB après envoi commande
+          if (IsAckRecu) {
+            str = "ACK OK commande n° " + strReferenceCommandEnCours + "en cours" ;
+            PushClientWifiTextArea(str, false);  
+            PhaseEnvoiInfoVersESPB = 60;
+            byteCRExecRecu = 0;
+            //Serial.println("PhaseEnvoiInfoVersESPB = 60 / Attente CR d'exécution ou Time Out");
+          } else {
+            TimeOutPhaseEnvoiInfoVersESPB --;
+            if (TimeOutPhaseEnvoiInfoVersESPB == 0) { PhaseEnvoiInfoVersESPB = 51;};
+          }  
+          break;
+        case 51 : 
+          //Serial.println("PhaseEnvoiInfoVersESPB = 51");
+          str = "Time Out - ACK non reçu commande n° " + strReferenceCommandEnCours;
+          PushClientWifiTextArea(str, false);  
+          FinCommandeEnCours(); 
+          break;
+        case 60 : // ATTENTE CR FIN CDE
+          if (byteCRExecRecu == 0) {
+            //CR non reçu on continue d'attendre
+          } else if (byteCRExecRecu == 3) {//CROK    
+            str = "Exécution CR OK / commande n° " + strReferenceCommandEnCours;
+            PushClientWifiTextArea(str, false); 
+            FinCommandeEnCours();      
+          } else { //==2// CR reçu NOK
+            str = "Exécution CR NON OK / commande n° " + strReferenceCommandEnCours;
+            PushClientWifiTextArea(str, false); 
+            FinCommandeEnCours();
+          }  
+          break;
+        case 99 :  
+          //Serial.println("PhaseEnvoiInfoVersESPB = 99 / Fin commande en cours"); 
+          break;
+        default:
+          break;
+      }// end switch
+    }//end if (TimeOutCommandeEnCours <= 0)  
+  }//end if (isCommandeEnCours > 0)
+} //END GESTION_COMMANDE_VERS_ESPB();
         
 
 void FinCommandeEnCours() {  
@@ -496,7 +612,70 @@ void GESTION_EMISSION_BIT_VERS_ESPB() { //APPELE TOUTES LES 1/2 SECONDES
 
 
 void GESTION_FIN_RECEPTION_FROM_ESPB() { //APPELE TOUTES LES 1 SECONDE
+  String str;
+  if (intPhaseRecInfo == 2) { // 1 info à lire car tous les bits reçus
+    //----partie info de 0 à 15
+    byteInfoRecuDeESPB = 0 ;    
+    for (int i = numMaxBitaTransmettre-3; i >= 0; i--) {
+      byteInfoRecuDeESPB = BitRecuDeESPB[i] + 2*byteInfoRecuDeESPB;
+    }
+    //Serial.print("byteInfoRecuDeESPB=");Serial.println(byteInfoRecuDeESPB);
+    //----partie objet : data 0-15 / ACK 16-31 /CRNOK 32-47 / CROK 48-63
+    byteObjetRecuDeESPB = BitRecuDeESPB[numMaxBitaTransmettre-2] + 2*BitRecuDeESPB[numMaxBitaTransmettre-1];
+    //Serial.print("byteObjetRecuDeESPB=");Serial.println(byteObjetRecuDeESPB);
+    //----partie objet : data 0-15 / ACK 16-31 /CRNOK 32-47 / CROK 48-63
+    //--------------------------------------------------------------------
+    switch(byteObjetRecuDeESPB) {
+      case 0 : //----data reçue
+        if (isCommandeEnCours) {
+          PushClientWifiTextArea("ANOMALIE : Info reçue de ESPB pendant gestion commande de ESPA", false); 
+        } else {
+          //pas de commande en cours COMMANDE RECUE A TRAITER
+          //**********************************************************************************************
+          TRAITEMENT_LOCAL_DE_LA_COMMANDE();
+          //**********************************************************************************************
+        }//end if (isCommandeEnCours)
+        break;
+      case 1 ://----ACK reçu
+        if (PhaseEnvoiInfoVersESPB == 50) { 
+          //ça tombe bien on est en attente d'ACK après une émission
+          IsAckRecu = (byteInfoRecuDeESPB == numInfoCommandeEnCours) ;
+          if (!IsAckRecu) {PushClientWifiTextArea("ANOMALIE : ACK ERRONE reçu de ESPB non attendu", false);}
+        } else {
+          PushClientWifiTextArea("ANOMALIE : ACK reçu de ESPB non attendu", false);
+        }
+        break;
+      case 2 ://----CR NOK reçu
+        byteCRExecRecu = 2;
+        break;
+      case 3 :
+        byteCRExecRecu = 3;
+        break;
+    }//end switch
+    byteInfoRecuDeESPB == 0; //pour ne pas tourner en boucle
+    intPhaseRecInfo = 0; //permet une nouvelle réception
+  }//end if (intPhaseRecInfo == 2) 
 }//end GESTION_FIN_RECEPTION_FROM_ESPB()
+
+
+void IRQ_BitRecuFromESPB() {
+  //Serial.print("IRQ_BitRecuFromESPB / intPhaseRecInfo=");Serial.println(intPhaseRecInfo);
+  switch (intPhaseRecInfo) {
+    case 0 : //rien en cours on reçoit le pulse bit start
+      intPhaseRecInfo = 1;
+      numBitaRecevoir = 0;
+      break;
+    case 1 : //reception en cours
+      if (numBitaRecevoir <= numMaxBitaRecevoir) {
+        BitRecuDeESPB[numBitaRecevoir] = digitalRead(PinX0_DataInOut);
+        //Serial.print("Bit reçu:");Serial.println(BitRecuDeESPB[numBitaRecevoir]);
+        numBitaRecevoir ++;
+      } else {
+        intPhaseRecInfo = 2; // info reçue et non encore lue (bit STOP)
+      }
+      break;
+  }//end switch
+}//IRQ_BitRecuFromESPB()       
 
 
 
@@ -532,7 +711,6 @@ void PushClientWifiTextArea(String strtopush, bool withdate) {  //0 pas de date 
   } 
   Serial.println(strtopush);
 }
-
 void AlimentationESPB(byte newetatdemande , int dureeON) {
 }
 
@@ -581,7 +759,325 @@ void StartSMS(byte numSMS) {
 }
 
 void GESTION_SMS() {
-
+  if (intPhaseProcessSMS == 0) {
+    return;
+  }
+  //---------------------------------------------
+  //---------------------------------------------
+  while (Serial1.available() > 0) {
+    charData = Serial1.read();
+    //charData &= 0x7F;
+    Serial.print(charData);
+    //-----------------------------------
+    boolpourcontinuerenvoisms = ( (intPhaseProcessSMS == 120) and (charData == '>') );
+    //-----------------------------------
+    if (charData == 13) {  // Si le message se termine par un <CR> alors on traite le message
+      //Serial.print("[CR] "); Serial.print("@");   Serial.print("@"); Serial.print(TimeMicrosStartPhase - TimeMicrosStartProcessSMS);  Serial.print(" #"); Serial.println(TimeMicrosStartPhase - TimeMicrosPreviousPhase);      
+      strRecA7670 = StrRecSerial1;  //Serial.print("$$$ strRecA7670=");Serial.println(strRecA7670);
+      StrRecSerial1 = "";     
+      break;
+    } else if (charData != 10) {        // On ignore le caractère LF (line feed)
+      // Stockage des autres caractères de la phrase
+      StrRecSerial1 += String(charData); 
+    } else { //LF
+      // Serial.print("[LF]");
+    }//end if (charData == 13)
+  }//END if/while (Serial1.available() > 0)
+  //-----------------------------
+  if (strRecA7670.indexOf("ERROR") >= 0) {
+    NextPhaseProcess(990, "", "ERROR détecté"); 
+  }
+  //-----------------------------
+  switch (intPhaseProcessSMS) {
+    case 10:
+      DureeMaxPhase = 10;
+      PhaseSiDureeMaxAtteinte = 40;
+      digitalWrite(PinAlimModuleSMS, HIGH);
+      Serial.println("ALIMENTATION MODULE A7670");
+      intTentativeSMS = 1;
+      NextPhaseProcess(20, "", "attente de *ATREADY: 1"); 
+      break;  
+    //-----------------------------------------------------
+    case 20:
+      DureeMaxPhase = 10;
+      PhaseSiDureeMaxAtteinte = 50; 
+      if (strRecA7670.indexOf("*ATREADY: 1") >= 0) {
+        strRecA7670 = "";
+        NextPhaseProcess(50, "*ATREADY: 1 reçu", "attente de +CPIN");  //au lieu de 30 si carte sim attendue
+      }
+      break;  
+    //-----------------------------------------------------
+    // CODE PIN DESACTIVE : ON VA DIRECT EN 60 AU LIEU DE 30
+    //-------------------------------------------------------
+    case 30:
+      DureeMaxPhase = 10;
+      PhaseSiDureeMaxAtteinte = 40;
+      if (strRecA7670.indexOf("+CPIN: SIM PIN") >= 0) {
+        strRecA7670 = "";
+        NextPhaseProcess(40, "+CPIN: SIM PIN reçu", "envoi code PIN");  
+      }
+      break;  //
+    //-----------------------------------------------------
+    case 40:
+      DureeMaxPhase = 2;
+      PhaseSiDureeMaxAtteinte = 60;
+      EnvoiA7670("AT+CPIN=1234", true);  
+      NextPhaseProcess(50, "", "attente réponse +CPIN: READY");
+      break;  
+    //-----------------------------------------------------
+    case 50:
+      DureeMaxPhase = 10;
+      PhaseSiDureeMaxAtteinte = 60;
+      if (strRecA7670.indexOf("+CPIN: READY") >= 0) {
+        strRecA7670 = "";
+        NextPhaseProcess(60, "+CPIN: READY reçu", "attente SMS DONE");  
+      }
+      break;  
+    //-----------------------------------------------------
+    case 60:
+      DureeMaxPhase = 30;
+      PhaseSiDureeMaxAtteinte = 70;
+      if (strRecA7670.indexOf("SMS DONE") >= 0) {
+        strRecA7670 = "";
+        NextPhaseProcess(70, "SMS DONE reçu", "envoi AT+CMGF=1");  
+      }
+      break;  
+    //-----------------------------------------------------
+    case 70:
+      DureeMaxPhase = 2;
+      PhaseSiDureeMaxAtteinte = 80;
+      EnvoiA7670("AT+CMGF=1", true);  //commande , true=ajout de \r ,
+      NextPhaseProcess(80, "", "attente réponse OK sur AT+CMGF=1");
+      break;  
+    //-----------------------------------------------------
+    case 80:
+      DureeMaxPhase = 10;
+      PhaseSiDureeMaxAtteinte = 90;
+      if (strRecA7670.indexOf("OK") >= 0) {
+        strRecA7670 = "";
+        NextPhaseProcess(90, "OK reçu sur AT+CMGF=1", "envoi AT+CEREG?");  
+      }
+      break;  
+    //-----------------------------------------------------
+    case 90:
+      DureeMaxPhase = 2;
+      PhaseSiDureeMaxAtteinte = 110;
+      EnvoiA7670("AT+CEREG?", true); 
+      NextPhaseProcess(100, "", "attente réponse +CEREG:");
+      break;  
+    //-----------------------------------------------------
+    case 100:
+      DureeMaxPhase = 20;
+      PhaseSiDureeMaxAtteinte = 110;
+      if (strRecA7670.indexOf("+CEREG:") >= 0) {
+        strMemoCEREG = strRecA7670;  //Serial.print(">>> strMemoCEREG=");Serial.println(strMemoCEREG);       
+        strRecA7670 = "";        
+        NextPhaseProcess(101, "+CEREG: reçu", "attente OK suite +CEREG");  
+      }
+      break;  
+    //-----------------------------------------------------
+    case 101:
+      DureeMaxPhase = 20;
+      PhaseSiDureeMaxAtteinte = 110;
+      if (strRecA7670.indexOf("OK") >= 0) {
+        strRecA7670 = "";
+        NextPhaseProcess(102, "OK reçu sur +CEREG:", "Contrôle connexion"); 
+      }
+      break;
+    //-----------------------------------------------------
+    case 102:
+      DureeMaxPhase = 5;
+      PhaseSiDureeMaxAtteinte = 110;
+      if (strMemoCEREG.indexOf("+CEREG: 0,11") >= 0) {
+        isarefairecase101 = false;// 0,11 accepté 
+      } else if (strMemoCEREG.indexOf("+CEREG: 0,1") >= 0) {
+        isarefairecase101 = false;
+      } else {
+        isarefairecase101 = true;
+      }
+      //
+      if (isarefairecase101) {
+        if (CptRedoCEREG == 0) {
+          Serial.println(">>> CEREG: différent de 0,1 => on attend 10 secondes et on recommence max 3 fois");
+        }
+        CptRedoCEREG ++;  //Serial.print(">>> CptRedoCEREG=");Serial.println(CptRedoCEREG);        
+        NextPhaseProcess(103, "", "10 secondes d'attente");
+      } else {
+        NextPhaseProcess(110, "connexion CEREG 0,1 confirmée", "envoi numéro d'appel avec AT+CMGS" );  
+      }
+      break;
+     //-----------------------------------------------------
+    case 103: //ATTENTE
+      AttenteProcess(10 , 104);
+      break;
+    //-----------------------------------------------------
+    case 104:
+      DureeMaxPhase = 2;
+      PhaseSiDureeMaxAtteinte = 110;
+      if (CptRedoCEREG <= 3) {
+        NextPhaseProcess(90, "", "on recommence AT+CEREG");
+      } else {
+        CptRedoCEREG = 0;
+        NextPhaseProcess(110 , "ECHEC attente +CEREG: 0,1" , "envoi numéro d'appel avec AT+CMGS"); 
+      }
+      break;  
+    //-----------------------------------------------------
+    case 110:
+      DureeMaxPhase = 2;
+      PhaseSiDureeMaxAtteinte = 130;
+      EnvoiA7670("AT+CMGS=\"+33608484772\"", false);  //commande , true=ajout de \r ,
+      NextPhaseProcess(120, "", "attente réponse > sur AT+CMGS");
+      break;  
+    //-----------------------------------------------------
+    case 120:
+      DureeMaxPhase = 30;
+      PhaseSiDureeMaxAtteinte = 130;
+      if (boolpourcontinuerenvoisms) {
+        boolpourcontinuerenvoisms = false;
+        strRecA7670 = "";
+        NextPhaseProcess(130, " > reçu", "Envoi du texte");  
+      }
+      break;  
+    //-----------------------------------------------------
+    case 130:
+      DureeMaxPhase = 5;
+      PhaseSiDureeMaxAtteinte = 990;
+      EnvoiA7670(strMessageSMSaEnvoyer, false);  
+      //EnvoiA7670(LFCR, false);  
+      EnvoiA7670("@" + String(intTentativeSMS), false);   
+      EnvoiA7670(strMemoCEREG, false);   
+      Serial1.println((char)26);          //CTRL Z
+      NextPhaseProcess(140, "", "attente confirmation envoi SMS par +CMGS:");
+      break; 
+    //-----------------------------------------------------
+    case 140: //attente confirmation de l'envoi
+      DureeMaxPhase = 60;
+      PhaseSiDureeMaxAtteinte = 990;
+      if (strRecA7670.indexOf("+CMGS:") >= 0) {
+        strRecA7670 = "";
+        NextPhaseProcess(150, "SMS envoyé", "attente SMS envoyé OK");  
+      }
+      break;  
+    //-----------------------------------------------------
+    case 150:
+      DureeMaxPhase = 60;      
+      PhaseSiDureeMaxAtteinte = 990;
+      if (strRecA7670.indexOf("OK") >= 0) {
+        strRecA7670 = "";
+        isEnvoiSMSreussi = true;
+        NextPhaseProcess(990, "SMS envoyé OK", "Arrêt Alimentation module A7670 après tempo 10 secondes");   
+      }
+      break;  
+     //-----------------------------------------------------
+     //-----------------------------------------------------
+     //ENVOI SMS FORCE BRUTE = SANS CONTROLE dans le cas où isEnvoiSMSreussi = false;
+    case 800: //coupure alim module pour réinitialiser
+      digitalWrite(PinAlimModuleSMS, LOW);
+      AttenteProcess(10 , 805);
+      break;
+    //-----------------
+    case 805: 
+      digitalWrite(PinAlimModuleSMS, HIGH);
+      AttenteProcess(10 , 810);
+      break;
+    //-----------------
+    case 810: 
+      EnvoiA7670("AT+CPIN=1234", true);  
+      NextPhaseProcess(815, " ", "attente 30s suite Code PIN"); //le temps d'avoir SMS DONE + CEREG: 0,1
+      break;
+    //-----------------
+    case 815: 
+      AttenteProcess(30 , 820);
+      break;
+    //-----------------
+    case 820: 
+      EnvoiA7670("AT+CMGF=1", true);
+      NextPhaseProcess(825, " ", "attente 10s suite AT+CMGF=1"); 
+      break;
+    //-----------------
+    case 825: 
+      AttenteProcess(10 , 830);
+      break;
+    //-----------------
+    case 830: 
+      EnvoiA7670("AT+CMGS=\"+33608484772\"", false);
+      NextPhaseProcess(835, " ", "attente 5s suite AT+CMGS"); 
+      break;
+    //-----------------
+    case 835: 
+      AttenteProcess(5 , 840);
+      break;
+    //-----------------
+    case 840: 
+      EnvoiA7670(strMessageSMSaEnvoyer, false);  
+      //EnvoiA7670(LFCR, false);  
+      EnvoiA7670("@" + String(intTentativeSMS), false);   
+      EnvoiA7670(strMemoCEREG, false); 
+      Serial1.println((char)26);          //CTRL Z
+      NextPhaseProcess(140, "", "attente confirmation envoi SMS par +CMGS:");
+      break; 
+    //-----------------------------------------------------
+     //-----------------------------------------------------
+     //-----------------------------------------------------
+    case 990: //ATTENTE et CHOIX FIN
+      if (isEnvoiSMSreussi) {
+        AttenteProcess(3 , 998);
+      } else {
+        //echec envoi
+        if (intTentativeSMS == 1) {
+          intTentativeSMS = 2;
+          NextPhaseProcess(800, "ENVOI n°2 SMS SANS CONTROLE ", " ");
+        } else
+          NextPhaseProcess(997, "", " ");
+      }
+      break;
+    //-----------------------------------------------------
+    case 997:
+      Serial.print("!!!!!!!!!!!!!!!! ECHEC ENVOI SMS après ");Serial.print(intTentativeSMS);Serial.println(" tentatives !!!!!!!!!!!!!!!!!!!!!!!!");
+      InsererCommandeDansPileEnvoiVersESPB(32+numSMSEnCours , 1 , 10 , false , false);  // (byte numinfo , byte priority , int timeoutcde , bool boolwithACK , bool boolwithCR) 
+      NextPhaseProcess(999, " ", " ");
+      break;
+    //-----------------------------------------------------
+    case 998:
+      Serial.print("!!!!!!!!!!!!!!!! ENVOI SMS REUSSI (tentative n° ");Serial.print(intTentativeSMS);Serial.println(") !!!!!!!!!!!!!!!!!!!!!!!!");
+      InsererCommandeDansPileEnvoiVersESPB(48+numSMSEnCours , 1 , 10 , false , false);  // (byte numinfo , byte priority , int timeoutcde , bool boolwithACK , bool boolwithCR) 
+      NextPhaseProcess(999, " ", " ");
+      break;
+    //-----------------------------------------------------
+    case 999:
+      //on va garder le module durant un certain temps au cas ou nouvelle commande dans la foulée
+      AttenteProcess(30 , 1000); //DUREE D'ATTENTE AVANT MODULE OFF
+      break;  
+    //-----------------------------------------------------
+    case 1000:
+      DureeMaxPhase = 10;
+      PhaseSiDureeMaxAtteinte = 0;
+      digitalWrite(PinAlimModuleSMS, LOW);
+      NextPhaseProcess(0, "ARRET ALIMENTATION MODULE A7670", "FIN PROCESS SMS ");
+      EtatLedB = LOW;
+      digitalWrite(PinLedB, EtatLedB);
+      break;  
+    //------------------------------
+    default:
+      break;
+  }  //end switch (intPhaseProcessSMS)
+  //---------------------------------------------
+  //---------------------------------------------  
+  strRecA7670 = "";
+  //---------------------------------------------
+  //---------------------------------------------
+  if (intPhaseProcessSMS != 0) {
+    if (TempoEcoulee(micros(), TimeMicrosStartPhase, DureeMaxPhase * 1000000)) {
+      if (PhaseSiDureeMaxAtteinte == 0) {
+        digitalWrite(PinAlimModuleSMS, LOW);
+        NextPhaseProcess(0, "!!! NON REPONSE", "!!! ARRET ALIMENTATION MODULE A7670");  //++ , str résultat, str next phase
+      } else {
+        //attente max atteinte mais on continue sur le process indiqué
+        String strX = ">>>Temps limite atteint / Phase=" + String(intPhaseProcessSMS) + " ";
+        NextPhaseProcess(PhaseSiDureeMaxAtteinte, strX, " ");  
+      }  //end if (PhaseSiDureeMaxAtteinte == 0)
+    }    //end if (TempoEcoulee
+  }      //end if (intPhaseProcessSMS != 0)
 }  //end GESTION_SMS()
 
 
@@ -757,13 +1253,11 @@ void verifierConnexionWifi_Core0() {
 void fabriquestrenvoi_Core0() {
   strenvoi_C0 = ""; //utilisé uniquement par Core0 donc sémaphore inutile
   if (donneesExpirees_C0) {
-    strenvoi_C0 += "<div style='color: red; font-weight: bold;'>";
     strenvoi_C0 += "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\r\n";
     strenvoi_C0 += "   PROBLEME HOME ASSISTANT     \r\n";
     strenvoi_C0 += "       SUR RASBERRY PI     \r\n";
     strenvoi_C0 += "        delai > 10 mn   \r\n";
     strenvoi_C0 += "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\r\n\r\n\r\n";
-    strenvoi_C0 += "</div>";
   }
   strenvoi_C0 += "DERNIER MOUVEMENT IL Y A :\r\n\r\n";
   strenvoi_C0 += "CHAMBRE : " + lastmvt01_C0 + LFCR;
@@ -777,22 +1271,10 @@ void fabriquestrenvoi_Core0() {
 
 void reponsehtml1_Core0() {
   fabriquestrenvoi_Core0();
-  // 1. On passe le type de contenu en HTML
   client.print("HTTP/1.1 200 OK\r\n");
-  client.print("Content-Type: text/html; charset=utf-8\r\n");
-  client.print("Connection: close\r\n\r\n"); 
-  // 2. Structure HTML minimale pour adapter l'écran au smartphone
-  client.print("<!DOCTYPE html><html><head>");
-  client.print("<meta name='viewport' content='width=device-width, initial-scale=1.0'>");
-  client.print("<style>");
-  // Ajustez '22px' selon la taille souhaitée (ex: 20px, 24px, 28px...)
-  client.print("body { font-family: monospace; font-size: 22px; margin: 15px; background-color: #ffffff; color: #000000; }");
-  client.print("pre { white-space: pre-wrap; word-wrap: break-word; }"); // Conserve vos sauts de ligne \r\n et évite de déborder de l'écran
-  client.print("</style></head><body><pre>");
-  // 3. Envoi du texte
+  client.print("Content-Type: text/plain; charset=utf-8\r\n");
+  client.print("Connection: close\r\n\r\n");
   client.println(strenvoi_C0);
-  // 4. Fermeture de la page
-  client.print("</pre></body></html>");
 }
 
 void verifierExpirationDonnees_Core0() {
@@ -800,6 +1282,5 @@ void verifierExpirationDonnees_Core0() {
     donneesExpirees_C0 = true;
   }
 }
-
 
 
